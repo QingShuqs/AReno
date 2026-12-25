@@ -1,28 +1,30 @@
 ---
 name: areno-serve-eval
-description: Evaluate your live AReno model before training and after each update. Use for held-out scores, baseline comparisons, regression checks, 训前评估, 训中评测 or 自评.
+description: Evaluate the current AReno model on supplied cases. Use for held-out scores, baseline comparisons, regression checks, 训前评估, 训中评测 or 自评.
 ---
 
 # Evaluate your live model
 
 In `areno-rsi`, the server is already running your model. Use its existing `ARENO_TRAIN_URL` and `ARENO_TRAIN_TOKEN`. Never start another server, launch a training job, load a checkpoint or print credentials.
 
-1. For RSI training, start with `areno-rsi-dataset-prepare` and use its fixed `eval.jsonl` in the session work directory. Carry out any user-specified evaluation protocol. Keep all held-out prompts, answers and variants out of training.
-2. Run the helper through Bash before the first update. The RSI training helper repeats the evaluation after every update. Omit the Bash tool's `timeout` for both helpers and wait for evaluation to finish. Pass the same `--judge` to both helpers when using custom scoring. For evaluation alone, run it once.
-3. Read the JSON result and report the version, count, score and available changes from baseline and previous version. Flag negative changes. If the command fails, pause training and report why. Never infer a score from training loss or a saved checkpoint.
+Run this skill independently at any version. Each invocation scores the supplied cases from scratch. You can change the file or judge and repeat a measurement on the same weights. Outside the launcher, use this skill's `scripts/eval.py`.
 
-Use `by_category` to identify weak areas. When scores fall short, decide whether to extend training data with `areno-rsi-dataset-prepare`. Keep the held-out set fixed.
-
-For exact match, put one JSON object per line with a unique `prompt` and a verified `expected` string. Specify the required answer format in the prompt. The helper ignores surrounding whitespace.
+For exact match, supply one JSON object per line with a `prompt` and verified `expected` string. The helper ignores surrounding whitespace. Add a `category` string for a breakdown by category.
 
 ```bash
 python3 "$ARENO_EVAL_SCRIPT" eval.jsonl
 ```
 
-For other tasks, use the requested judge. Supply a trusted local Python file defining `score(case, answer)` that returns a number from 0 to 1, higher is better. Raise an error if the judge fails. Each case must have a `prompt` and can include private grading data.
+For other tasks, supply a trusted Python file defining `score(case, answer)` that returns a finite number in the task's scoring units. Include any grading metadata in the case. Raise an error if the judge fails.
 
 ```bash
-python3 "$ARENO_EVAL_SCRIPT" eval.jsonl --judge judge.py
+python3 "$ARENO_EVAL_SCRIPT" cases.jsonl --judge judge.py
 ```
 
-The helper sends only the prompt to `POST /v1/chat/completions` in a new conversation at temperature zero. It checks the server version before and after the run. Completed results go to `ARENO_EVAL_LOG`. Outside the launcher, use this skill's `scripts/eval.py` in a dedicated work directory. The default log is `eval-results.jsonl`.
+For agent tasks, provide `messages`, optional `tools` and `tool_choice`. When tools are present, supply `--judge`. Its `score(case, answer)` receives the full assistant message, including any `tool_calls`. For text cases it receives the content string. Evaluate single actions directly or supply a complete history for the next decision. The helper does not execute tools.
+
+The helper sends only the prompt or messages and tool settings to `POST /v1/chat/completions` in a fresh conversation at temperature zero. It checks the server version before and after the run. Optionally pin a specific version with `--expected-version VERSION`. Omit the Bash tool's timeout and wait for evaluation to finish.
+
+Read the JSON result for the current version, count, score and optional `by_category`. **The measured v0 score is the pre-training baseline**, including when `baseline_score` is zero. No earlier model or evaluation is needed. When `ARENO_EVAL_LOG` is set, the helper appends a record with individual scores. It never reads that log.
+
+For self-improvement, measure before training and explicitly repeat after updates. Compare measurements that use the same cases, judge and decoding settings. Report regressions and avoid inferring scores from training loss or checkpoints.
